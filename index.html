@@ -312,6 +312,20 @@ function letterTex(letter,color){
   });
 }
 
+var nameTex=makeTex(1024,200,function(g,w,h){
+  g.clearRect(0,0,w,h);
+  g.font='900 168px "Arial Black",Arial,sans-serif';
+  g.textAlign='center';g.textBaseline='middle';g.lineJoin='round';
+  var tw=g.measureText('KARON').width;
+  g.translate(w/2,h/2+4);g.scale(958/tw,1);
+  g.fillStyle='rgba(40,16,0,.7)';g.fillText('KARON',0,6);
+  g.strokeStyle='#241203';g.lineWidth=17;g.strokeText('KARON',0,0);
+  var grad=g.createLinearGradient(0,-82,0,82);
+  grad.addColorStop(0,'#fffbe8');grad.addColorStop(0.55,'#ffe259');grad.addColorStop(1,'#ffb02e');
+  g.fillStyle=grad;g.fillText('KARON',0,0);
+  g.strokeStyle='rgba(255,255,255,.85)';g.lineWidth=3;g.strokeText('KARON',0,0);
+});
+
 /* ---- sky dome, sun disc, ocean ---- */
 var sky=new THREE.Mesh(new THREE.SphereGeometry(300,24,16),new THREE.ShaderMaterial({
   side:THREE.BackSide,depthWrite:false,fog:false,
@@ -394,7 +408,7 @@ function prop(radius){
   return g;
 }
 
-function buildPlayer(){
+function buildPlayer(showName){
   var g=new THREE.Group();
   var olive=mat(0x75854c,0.48,0.3),oliveD=mat(0x5c6c3c,0.55,0.3),
       yellow=mat(0xffc21f,0.42,0.2),glass=new THREE.MeshPhysicalMaterial({color:0x9fd8f0,roughness:0.08,metalness:0.1,transparent:true,opacity:0.85});
@@ -412,7 +426,7 @@ function buildPlayer(){
     fin.position.set(side*1.55,0.42,1.95);fin.castShadow=true;g.add(fin);
     var finTip=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.24,0.76),yellow);
     finTip.position.set(side*1.55,0.82,1.95);g.add(finTip);
-    var star=decal(starTex,0.95);star.position.set(side*2.25,0.12,0.02);g.add(star);
+    if(!showName){var star=decal(starTex,0.95);star.position.set(side*2.25,0.12,0.02);g.add(star);}
     var stripe=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.15,0.95),mat(0xf2f2f2,0.5,0.1));
     stripe.position.set(side*2.62,0.02,0.14);g.add(stripe);
     var gun=new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.035,0.7,6),mat(0x222228,0.35,0.8));
@@ -420,6 +434,14 @@ function buildPlayer(){
   });
   var tail=wingMesh(3.4,0.8,0.55,0.1,olive,0.1);tail.position.set(0,0.18,1.95);g.add(tail);
   g.traverse(function(o){if(o.isMesh)o.castShadow=true;});
+  if(showName){
+    var nameMark=new THREE.Mesh(new THREE.PlaneGeometry(3.05,0.6),
+      new THREE.MeshBasicMaterial({map:nameTex,transparent:true,depthWrite:false,depthTest:false}));
+    nameMark.rotation.x=-Math.PI/2;
+    nameMark.position.set(0,0.3,0.18);
+    nameMark.renderOrder=10;
+    g.add(nameMark);
+  }
   return g;
 }
 
@@ -695,7 +717,7 @@ var G={mode:'title',score:0,best:0,wave:1,lives:3,energy:100,weapon:1,bombs:3,
   wingmen:0,combo:0,comboT:0,kills:0,time:0,shake:0,timescale:1,slowT:0,
   spawnT:1.2,shipT:5,islandT:2.5,waveT:34,boss:null,bossDying:0,flakT:3,
   scroll:16,boundX:10.5,overT:0,ambientT:0,shotCount:0};
-var playerMesh=buildPlayer();playerMesh.position.set(0,2.3,5.5);scene.add(playerMesh);
+var playerMesh=buildPlayer(true);playerMesh.scale.setScalar(1.15);playerMesh.position.set(0,2.3,5.5);scene.add(playerMesh);
 var player={vx:0,vz:0,invuln:0,rollT:0,rollDir:1,fireT:0,dead:false,respawnT:0,props:[]};
 playerMesh.traverse(function(o){if(o.name==='prop')player.props.push(o);});
 var wingmanMeshes=[];
@@ -866,7 +888,7 @@ function dropPowerup(x,y,z,forceType){
 }
 function syncWingmen(){
   while(wingmanMeshes.length<G.wingmen){
-    var m=buildPlayer();m.scale.setScalar(0.72);scene.add(m);
+    var m=buildPlayer(false);m.scale.setScalar(0.72);scene.add(m);
     wingmanMeshes.push({mesh:m,props:collectProps(m)});
   }
   while(wingmanMeshes.length>G.wingmen){
@@ -1098,7 +1120,7 @@ function updatePlayer(dt){
   /* wingmen follow */
   wingmanMeshes.forEach(function(w,i){
     var side=i===0?-1:1;
-    var tx=p.x+side*3.6,tz=p.z+1.9;
+    var tx=p.x+side*4.05,tz=p.z+1.9;
     w.mesh.position.x=lerp(w.mesh.position.x||tx,tx,1-Math.pow(0.0008,dt));
     w.mesh.position.z=lerp(w.mesh.position.z||tz,tz,1-Math.pow(0.0008,dt));
     w.mesh.position.y=p.y+Math.sin(G.time*3.1+i*2)*0.14;
