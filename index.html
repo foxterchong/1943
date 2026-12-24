@@ -79,6 +79,13 @@
   .round-btn:active{transform:scale(.93)}
   #btn-bomb{background:radial-gradient(circle at 35% 30%,rgba(255,120,50,.85),rgba(150,30,10,.78))}
   #btn-roll{background:radial-gradient(circle at 35% 30%,rgba(60,170,255,.8),rgba(10,60,130,.78));width:62px;height:62px;font-size:12px}
+  #btn-laser{background:radial-gradient(circle at 35% 30%,rgba(90,240,255,.9),rgba(90,40,220,.82));
+    border-color:rgba(170,245,255,.95);box-shadow:0 6px 22px rgba(0,0,0,.55),0 0 26px rgba(0,220,255,.55),inset 0 0 22px rgba(0,230,255,.45);
+    touch-action:none}
+  #btn-laser small{color:#d8fbff}
+  #btn-laser.firing{transform:scale(.93);filter:brightness(1.45)}
+  #btn-laser.charging{filter:grayscale(.55) brightness(.72)}
+  #btns{gap:12px}
   .round-btn:disabled{filter:grayscale(.8) brightness(.6)}
 
   /* ---------- Title / end overlays ---------- */
@@ -149,10 +156,11 @@
 <div id="hurt"></div>
 
 <div id="controls" class="hidden">
-  <div id="hint"><b>DRAG / WASD</b> fly &nbsp;·&nbsp; guns auto-fire<br><b>X</b> bomb &nbsp;·&nbsp; <b>SHIFT / SPACE</b> barrel roll</div>
+  <div id="hint"><b>DRAG / WASD</b> fly &nbsp;·&nbsp; guns auto-fire<br><b>X</b> bomb &nbsp;·&nbsp; <b>C</b> hold laser &nbsp;·&nbsp; <b>SHIFT</b> roll</div>
   <div id="btns">
     <button class="round-btn" id="btn-roll" aria-label="Barrel roll">ROLL<small>↻ dodge</small></button>
-    <button class="round-btn" id="btn-bomb" aria-label="Drop bomb">BOMB<small id="bomb-count">× 3</small></button>
+    <button class="round-btn" id="btn-laser" aria-label="Hold to fire laser">LASER<small id="laser-charge">⚡ 100%</small></button>
+    <button class="round-btn" id="btn-bomb" aria-label="Drop bomb">BOMB<small id="bomb-count">× 30</small></button>
   </div>
 </div>
 
@@ -163,12 +171,13 @@
     <div class="subtitle">MIDWAY STRIKE · 3D</div>
     <div class="rule"></div>
     <p class="brief">Pilot your P-38 Lightning over a burning ocean. Shred Zero squadrons,
-      sink the fleet, grab power-ups — and bring down the battleship.</p>
+      sink the fleet, grab power-ups — and melt the battleship with your laser cannon.</p>
     <div class="chips">
       <span class="chip"><b>DRAG</b> / WASD — fly</span>
       <span class="chip"><b>P</b> power guns</span>
       <span class="chip"><b>W</b> wingman</span>
-      <span class="chip"><b>BOMB</b> clears the sky</span>
+      <span class="chip"><b>30 BOMBS</b> clear the sky</span>
+      <span class="chip"><b>LASER</b> hold to melt armor</span>
       <span class="chip"><b>ROLL</b> dodges fire</span>
     </div>
     <button class="big-btn" id="btn-start">▶ START MISSION</button>
@@ -227,6 +236,21 @@ function noiseBurst(dur,vol,freq){
   var f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=freq||900;
   var g=AC.createGain();g.gain.value=vol;
   s.connect(f);f.connect(g);g.connect(AC.destination);s.start();
+}
+var laserOsc=null,laserGain=null;
+function laserSound(on){
+  if(!AC)return;
+  if(on&&!laserOsc){
+    laserOsc=AC.createOscillator();laserOsc.type='sawtooth';laserOsc.frequency.value=1180;
+    var lp=AC.createBiquadFilter();lp.type='bandpass';lp.frequency.value=1600;lp.Q.value=2.2;
+    laserGain=AC.createGain();laserGain.gain.value=0;
+    laserOsc.connect(lp);lp.connect(laserGain);laserGain.connect(AC.destination);
+    laserOsc.start();
+    laserGain.gain.linearRampToValueAtTime(muted?0:0.055,AC.currentTime+0.05);
+  }else if(!on&&laserOsc){
+    var o=laserOsc,g=laserGain;laserOsc=null;laserGain=null;
+    try{g.gain.linearRampToValueAtTime(0.0001,AC.currentTime+0.07);o.stop(AC.currentTime+0.1);}catch(e){}
+  }
 }
 var SFX={
   shoot:function(){tone(880,220,0.07,'square',0.018);},
@@ -585,7 +609,7 @@ function buildIsland(){
 var POWER_DEFS={
   P:{color:'#ff8a1e',label:'POWER UP!',name:'P'},
   E:{color:'#22b573',label:'+ENERGY',name:'E'},
-  B:{color:'#e83a30',label:'+BOMB',name:'B'},
+  B:{color:'#e83a30',label:'+5 BOMBS',name:'B'},
   W:{color:'#2e9be6',label:'WINGMAN!',name:'W'}
 };
 var powerTex={};
@@ -713,7 +737,8 @@ function splash(x,z,scale){
 }
 
 /* ================= GAME STATE ================= */
-var G={mode:'title',score:0,best:0,wave:1,lives:3,energy:100,weapon:1,bombs:3,
+var G={mode:'title',score:0,best:0,wave:1,lives:3,energy:100,weapon:1,bombs:30,
+  laser:100,laserHeld:false,laserFiring:false,laserRegenT:0,laserLatchT:0,
   wingmen:0,combo:0,comboT:0,kills:0,time:0,shake:0,timescale:1,slowT:0,
   spawnT:1.2,shipT:5,islandT:2.5,waveT:34,boss:null,bossDying:0,flakT:3,
   scroll:16,boundX:10.5,overT:0,ambientT:0,shotCount:0};
@@ -723,6 +748,20 @@ playerMesh.traverse(function(o){if(o.name==='prop')player.props.push(o);});
 var wingmanMeshes=[];
 var muzzleL=addGlow(0,-50,0,1.6,0xffd970,0.95),muzzleR=addGlow(0,-50,0,1.6,0xffd970,0.95);
 muzzleL.material.fog=true;muzzleR.material.fog=true;
+
+/* ---- LASER cannon beam (hold to fire, piercing, very high damage) ---- */
+var laserGroup=new THREE.Group();laserGroup.visible=false;scene.add(laserGroup);
+function beamLayer(radius,color,opacity){
+  var m=new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,92,14,1,true),
+    new THREE.MeshBasicMaterial({color:color,transparent:true,opacity:opacity,
+      blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,fog:false}));
+  m.rotation.x=Math.PI/2;m.renderOrder=8;laserGroup.add(m);return m;
+}
+var beamOuter=beamLayer(1.15,0x7a2bff,0.32);
+var beamMid=beamLayer(0.68,0x00e5ff,0.7);
+var beamCore=beamLayer(0.3,0xffffff,0.98);
+var laserMuzzle=addGlow(0,-50,0,5.2,0x66f2ff,0.95);
+var laserLight=new THREE.PointLight(0x33ddff,0,30,1.5);scene.add(laserLight);
 
 var enemies=[],ships=[],islands=[],powerups=[],bulletsP=[],bulletsE=[];
 var bulletGeoP=new THREE.SphereGeometry(0.14,8,6);
@@ -760,10 +799,16 @@ var $=function(id){return document.getElementById(id);};
 var elScore=$('score'),elWave=$('wave-val'),elCombo=$('combo'),elLives=$('lives'),
     elWeapon=$('weapon'),elEnergy=$('energy-fill'),elEnergyTrack=$('energy-track'),
     elBombCount=$('bomb-count'),elBtnBomb=$('btn-bomb'),
+    elBtnLaser=$('btn-laser'),elLaserCharge=$('laser-charge'),
     elBossWrap=$('boss-wrap'),elBossFill=$('boss-fill'),
     elFlash=$('flash'),elHurt=$('hurt');
 var flashAmt=0,hurtAmt=0;
 function fmt(n){return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g,',');}
+function updateLaserUI(){
+  elLaserCharge.textContent='⚡ '+Math.round(G.laser)+'%';
+  elBtnLaser.classList.toggle('firing',!!G.laserFiring);
+  elBtnLaser.classList.toggle('charging',!G.laserFiring&&G.laser<20);
+}
 function updateHUD(){
   elScore.textContent=fmt(G.score);
   elWave.textContent=G.wave;
@@ -776,6 +821,7 @@ function updateHUD(){
   elEnergyTrack.id='energy-track';
   elBombCount.textContent='× '+G.bombs;
   elBtnBomb.disabled=G.bombs<=0;
+  updateLaserUI();
   if(G.boss&&!G.boss.dead){
     elBossWrap.classList.remove('hidden');
     elBossFill.style.width=clamp(G.boss.hp/G.boss.maxHp*100,0,100)+'%';
@@ -1019,6 +1065,88 @@ function doRoll(){
     spawnP(smoke,playerMesh.position.x,playerMesh.position.y,playerMesh.position.z+1,
       rand(-2,2),rand(-1,1),rand(4,9),rand(0.4,0.9),0xeaf4ff,0);
 }
+/* ================= LASER CANNON =================
+   Hold LASER / C: a piercing beam that melts anything in its column —
+   ~140 dmg/s to planes, ~210 dmg/s to ships (boss included) — and
+   vaporises enemy bullets it touches. Charge drains while firing
+   and recharges when released. */
+function setLaserHeld(held){
+  G.laserHeld=!!held;
+  if(held)G.laserLatchT=Math.max(G.laserLatchT,0.85); /* even a tap unleashes a burst */
+  else if(G.laserLatchT<=0)stopLaser();
+}
+function stopLaser(){
+  G.laserLatchT=0;
+  if(G.laserFiring){G.laserFiring=false;laserSound(false);}
+  laserGroup.visible=false;laserMuzzle.position.y=-50;laserLight.intensity=0;
+  updateLaserUI();
+}
+function updateLaser(dt){
+  if(G.laserLatchT>0)G.laserLatchT-=dt;
+  var canFire=G.mode==='playing'&&!player.dead&&(G.laserHeld||G.laserLatchT>0)&&G.laser>0;
+  if(canFire&&!G.laserFiring&&G.laser<12)canFire=false; /* needs a minimum charge to ignite */
+  if(!canFire){
+    if(G.laserFiring)stopLaser();
+    if(G.mode==='playing'){
+      if(G.laserRegenT>0)G.laserRegenT-=dt;
+      else if(G.laser<100){G.laser=Math.min(100,G.laser+30*dt);updateLaserUI();}
+    }
+    return;
+  }
+  if(!G.laserFiring){
+    G.laserFiring=true;laserSound(true);
+    popup(playerMesh.position,'⚡ LASER!','#66f2ff');
+  }
+  G.laser=Math.max(0,G.laser-34*dt);
+  G.laserRegenT=0.45;
+  var p=playerMesh.position;
+  var flick=0.86+Math.random()*0.3;
+  laserGroup.visible=true;
+  laserGroup.position.set(p.x,p.y+0.08,p.z-47.5);
+  beamOuter.scale.set(flick,1,flick);
+  beamMid.scale.set(2-flick,1,2-flick);
+  beamCore.scale.set(flick,1,flick);
+  laserMuzzle.position.set(p.x,p.y+0.08,p.z-1.9);
+  var ms=rand(4.2,6.2);laserMuzzle.scale.set(ms,ms,1);
+  laserLight.position.set(p.x,p.y+1.6,p.z-14);
+  laserLight.intensity=rand(140,220);
+  G.shake=Math.max(G.shake,0.14);
+  if(laserOsc)laserOsc.frequency.value=1050+Math.sin(G.time*47)*260;
+  if(laserGain)laserGain.gain.value=muted?0:0.055;
+  /* energy sparks streaming down the beam */
+  for(var si=0;si<3;si++)
+    spawnP(sparks,p.x+rand(-0.5,0.5),p.y+rand(-0.4,0.5),p.z-rand(2,42),
+      rand(-1.5,1.5),rand(-1,2),rand(-46,-30),rand(0.14,0.3),si%2?0x66f2ff:0xb78bff,0);
+  /* piercing damage: every plane in the column */
+  enemies.slice().forEach(function(e){
+    if(e.dead)return;
+    var ep=e.mesh.position;
+    if(ep.z<p.z+1&&ep.z>-82&&Math.abs(ep.x-p.x)<e.r+1.15){
+      if(Math.random()<0.75)explosion(ep.x,ep.y,ep.z,0.55,false);
+      damageEnemy(e,140*dt,null);
+    }
+  });
+  /* ships / boss in the column take even heavier damage */
+  ships.slice().forEach(function(s){
+    if(s.dead)return;
+    var sp=s.mesh.position;
+    if(sp.z-s.l/2<p.z&&Math.abs(sp.x-p.x)<s.w/2+1.3){
+      var hz=clamp(p.z-6,sp.z-s.l/2,sp.z+s.l/2);
+      if(Math.random()<0.8)explosion(p.x+rand(-1,1),2.6,hz,rand(0.7,1.3),Math.random()<0.25);
+      if(Math.random()<0.5)splash(p.x+rand(-2,2),hz+rand(-3,3),1.1);
+      damageShip(s,210*dt,null);
+    }
+  });
+  /* vaporise enemy bullets crossing the beam */
+  poolE.forEach(function(b){
+    if(b.active&&b.mesh.position.z<p.z&&Math.abs(b.mesh.position.x-p.x)<1.7){
+      spawnP(sparks,b.mesh.position.x,b.mesh.position.y,b.mesh.position.z,0,2,0,0.35,0x66f2ff,0);
+      b.active=false;b.mesh.visible=false;
+    }
+  });
+  updateLaserUI();
+  if(G.laser<=0){G.laserHeld=false;stopLaser();popup(p,'LASER RECHARGING','#66f2ff');}
+}
 function collectPowerup(pu){
   var def=POWER_DEFS[pu.type];
   popup(playerMesh.position,def.label,'#'+new THREE.Color(def.color).getHexString());
@@ -1027,7 +1155,7 @@ function collectPowerup(pu){
   SFX.pickup();
   if(pu.type==='P'){if(G.weapon<5)G.weapon++;else addScore(1000,null);}
   else if(pu.type==='E'){G.energy=clamp(G.energy+38,0,100);}
-  else if(pu.type==='B'){G.bombs=Math.min(5,G.bombs+1);}
+  else if(pu.type==='B'){G.bombs=Math.min(50,G.bombs+5);}
   else if(pu.type==='W'){if(G.wingmen<2){G.wingmen++;syncWingmen();}else addScore(1000,null);}
   addScore(50,null);
   updateHUD();
@@ -1378,7 +1506,8 @@ function startGame(){
   initAudio();
   clearEntities();
   G.mode='playing';G.score=0;G.wave=1;G.lives=3;G.energy=100;G.weapon=1;
-  G.bombs=3;G.wingmen=0;G.combo=0;G.comboT=0;G.kills=0;G.shake=0;
+  G.bombs=30;G.wingmen=0;G.combo=0;G.comboT=0;G.kills=0;G.shake=0;
+  G.laser=100;G.laserHeld=false;G.laserRegenT=0;stopLaser();
   G.spawnT=1.0;G.shipT=6.5;G.islandT=1.5;G.waveT=34;G.bossDying=0;G.flakT=3;
   G.timescale=1;dropIdx=0;
   player.dead=false;player.invuln=1.6;player.rollT=0;player.vx=0;player.vz=0;
@@ -1397,7 +1526,7 @@ function startGame(){
   updateHUD();
 }
 function gameOver(){
-  G.mode='over';G.overT=1.4;
+  G.mode='over';G.overT=1.4;G.laserHeld=false;stopLaser();
   player.dead=true;playerMesh.visible=false;
   G.best=Math.max(G.best,G.score);
   if(engineGain)engineGain.gain.value=0;
@@ -1422,7 +1551,7 @@ function nextWave(){
   }
 }
 function togglePause(){
-  if(G.mode==='playing'){G.mode='paused';$('btn-pause').textContent='▶';
+  if(G.mode==='playing'){G.mode='paused';G.laserHeld=false;stopLaser();$('btn-pause').textContent='▶';
     banner('PAUSED','TAP ▶ TO RESUME');if(engineGain)engineGain.gain.value=0;}
   else if(G.mode==='paused'){G.mode='playing';$('btn-pause').textContent='⏸';}
 }
@@ -1462,6 +1591,18 @@ function bindBtn(id,fn){
 }
 bindBtn('btn-bomb',useBomb);
 bindBtn('btn-roll',doRoll);
+(function(){
+  var el=$('btn-laser');
+  function press(ev){ev.stopPropagation();ev.preventDefault();initAudio();setLaserHeld(true);
+    try{el.setPointerCapture(ev.pointerId);}catch(e){}}
+  function release(ev){ev.stopPropagation();setLaserHeld(false);}
+  el.addEventListener('pointerdown',press);
+  el.addEventListener('pointerup',release);
+  el.addEventListener('pointercancel',release);
+  el.addEventListener('pointerleave',release);
+  el.addEventListener('contextmenu',function(ev){ev.preventDefault();});
+  el.addEventListener('click',function(ev){ev.stopPropagation();});
+})();
 bindBtn('btn-pause',togglePause);
 bindBtn('btn-mute',function(){
   muted=!muted;$('btn-mute').textContent=muted?'🔇':'🔊';
@@ -1486,6 +1627,7 @@ window.addEventListener('keydown',function(ev){
   if(ev.repeat)return;
   if(k===' '||k==='shift')doRoll();
   if(k==='x'||k==='b')useBomb();
+  if(k==='c'||k==='l'||k==='v')setLaserHeld(true);
   if(k==='p'||k==='escape')togglePause();
   if(k==='m')$('btn-mute').dispatchEvent(new Event('pointerdown'));
   if(k==='enter'&&(G.mode==='title'||G.mode==='over'))startGame();
@@ -1496,7 +1638,9 @@ window.addEventListener('keyup',function(ev){
   if(k==='arrowright'||k==='d')keys.right=false;
   if(k==='arrowup'||k==='w')keys.up=false;
   if(k==='arrowdown'||k==='s')keys.down=false;
+  if(k==='c'||k==='l'||k==='v')setLaserHeld(false);
 });
+window.addEventListener('blur',function(){keys={};setLaserHeld(false);endDrag();});
 document.addEventListener('visibilitychange',function(){
   if(document.hidden&&G.mode==='playing')togglePause();
 });
@@ -1553,6 +1697,7 @@ function frame(now){
           noiseBurst(0.3,0.07,600);
         }
         updatePlayer(dt);
+        updateLaser(dt);
       }else if(G.mode==='title'){
         /* idle flyover behind the title */
         var tp=playerMesh.position;
@@ -1604,7 +1749,7 @@ function frame(now){
   }
 }
 requestAnimationFrame(frame);
-window.__game1943={state:G,start:startGame,bomb:useBomb,roll:doRoll};
+window.__game1943={state:G,start:startGame,bomb:useBomb,roll:doRoll,laser:setLaserHeld};
 })();
 </script>
 </body>
